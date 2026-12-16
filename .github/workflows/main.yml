@@ -12,7 +12,7 @@ jobs:
   rdp:
     # Free Windows Server 2025 runner. For a paid fast runner, change to: win-fast
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 360
+    timeout-minutes: 600
 
     env:
       RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
