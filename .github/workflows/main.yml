@@ -1,18 +1,12 @@
-name: RDP Best
+name: RDP Self-Hosted
 
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: "Runner: windows-2025 (free) or win-fast (paid larger runner)"
-        default: "windows-2025"
-        required: true
 
 jobs:
   rdp:
-    # Free Windows Server 2025 runner. For a paid fast runner, change to: win-fast
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 600
+    runs-on: self-hosted
+    timeout-minutes: 600   # 10 hours
 
     env:
       RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
@@ -36,15 +30,12 @@ jobs:
           Restart-Service -Name TermService -Force
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
 
-          # Speed: High Performance power plan, no sleep
+          # High Performance power plan, no sleep
           powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
           powercfg /change monitor-timeout-ac 0
           powercfg /change standby-timeout-ac 0
 
-          # Speed: Defender real-time scan off
-          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
-
-          # Lag fix: lighter RDP graphics (16-bit colour, no wallpaper, UDP+TCP)
+          # Lighter RDP graphics (16-bit colour, no wallpaper, UDP+TCP)
           $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
           New-Item -Path $ts -Force | Out-Null
           Set-ItemProperty -Path $ts -Name ColorDepth -Value 3 -Type DWord
@@ -52,58 +43,12 @@ jobs:
           Set-ItemProperty -Path $ts -Name fClientDisableUDP -Value 0 -Type DWord
           Set-ItemProperty -Path $ts -Name SelectTransport -Value 0 -Type DWord
 
-          # Lag fix: stop heavy background services
-          foreach ($svc in 'wuauserv','WSearch','DiagTrack','SysMain') {
-            Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
-            Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
-          }
-
-          # Turbo: CPU priority to foreground programs (Programs, not Background services)
+          # CPU priority to foreground programs
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name Win32PrioritySeparation -Value 38 -Type DWord
 
-          # Turbo: no animations or transparency for every new user (applies to RDP user at first login)
-          try {
-            reg load HKU\TmpDefault "C:\Users\Default\NTUSER.DAT" | Out-Null
-            reg add "HKU\TmpDefault\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" /v VisualFXSetting /t REG_DWORD /d 2 /f | Out-Null
-            reg add "HKU\TmpDefault\Control Panel\Desktop" /v UserPreferencesMask /t REG_BINARY /d 9012038010000000 /f | Out-Null
-            reg add "HKU\TmpDefault\Control Panel\Desktop" /v MenuShowDelay /t REG_SZ /d 0 /f | Out-Null
-            reg add "HKU\TmpDefault\Control Panel\Desktop\WindowMetrics" /v MinAnimate /t REG_SZ /d 0 /f | Out-Null
-            reg add "HKU\TmpDefault\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v EnableTransparency /t REG_DWORD /d 0 /f | Out-Null
-            reg add "HKU\TmpDefault\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v TaskbarAnimations /t REG_DWORD /d 0 /f | Out-Null
-            [gc]::Collect()
-            Start-Sleep -Seconds 2
-            reg unload HKU\TmpDefault | Out-Null
-          } catch { Write-Host "Visual tweaks skipped: $_" }
-
-          # Turbo: show full details quickly, no Server Manager popup at login
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\ServerManager' -Name DoNotOpenServerManagerAtLogon -Value 1 -Type DWord -ErrorAction SilentlyContinue
-
-          # Turbo2: temp files and browser caches on the fast D: drive
-          New-Item -ItemType Directory -Path 'D:\Temp','D:\ChromeCache','D:\EdgeCache' -Force | Out-Null
-          icacls 'D:\Temp' /grant 'Everyone:(OI)(CI)F' | Out-Null
-          icacls 'D:\ChromeCache' /grant 'Everyone:(OI)(CI)F' | Out-Null
-          icacls 'D:\EdgeCache' /grant 'Everyone:(OI)(CI)F' | Out-Null
-          [Environment]::SetEnvironmentVariable('TEMP', 'D:\Temp', 'Machine')
-          [Environment]::SetEnvironmentVariable('TMP', 'D:\Temp', 'Machine')
-          foreach ($p in @(
-            @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'D:\ChromeCache'),
-            @('HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'D:\EdgeCache'))) {
-            New-Item -Path $p[0] -Force | Out-Null
-            Set-ItemProperty -Path $p[0] -Name DiskCacheDir -Value $p[1] -Type String
-            Set-ItemProperty -Path $p[0] -Name BackgroundModeEnabled -Value 0 -Type DWord
-          }
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name StartupBoostEnabled -Value 0 -Type DWord
-
-          # Turbo2: no SmartScreen checks, lighter Defender, no heavy scheduled tasks
-          $sys = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
-          New-Item -Path $sys -Force | Out-Null
-          Set-ItemProperty -Path $sys -Name EnableSmartScreen -Value 0 -Type DWord
-          Set-MpPreference -DisableIOAVProtection $true -DisableBehaviorMonitoring $true -DisableScriptScanning $true -MAPSReporting 0 -ErrorAction SilentlyContinue
-          Add-MpPreference -ExclusionPath 'C:\','D:\' -ErrorAction SilentlyContinue
-          Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -like '\Microsoft\Windows\UpdateOrchestrator\*' -or $_.TaskPath -like '\Microsoft\Windows\Windows Defender\*' -or $_.TaskPath -like '\Microsoft\Windows\Defrag\*' -or $_.TaskPath -like '\Microsoft\Windows\WindowsUpdate\*' } | Disable-ScheduledTask -ErrorAction SilentlyContinue | Out-Null
-
-          # Smoothness: 60 fps remote screen updates (default is 30)
+          # 60 fps remote screen updates
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' -Name DWMFRAMEINTERVAL -Value 15 -Type DWord
+
           Write-Host "RDP enabled"
 
       - name: Create RDP user
